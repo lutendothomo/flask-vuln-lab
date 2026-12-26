@@ -1725,18 +1725,18 @@ textarea {
 }
 
 .password-checklist-card {
-  background: rgba(25, 10, 38, 0.75);
+  background: var(--bg-canvas);
+  color: var(--text-main);
+  line-height: 1.5;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
   padding: 0.95rem 1.15rem;
 }
 
 .checklist-title {
-  font-size: 0.75rem;
+  font-size: 0.95rem;
   font-weight: 700;
-  text-transform: uppercase;
-  color: var(--c-lilac);
-  margin-bottom: 0.4rem;
+  margin-bottom: 0.6rem;
 }
 
 .checklist-items {
@@ -1744,24 +1744,30 @@ textarea {
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
-  font-size: 0.78rem;
-  color: var(--text-muted);
+  font-size: 0.9375rem;
+  font-weight: 500;
 }
 
 .req-item {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 0.5rem;
   transition: var(--transition);
 }
 
 .req-item.valid {
-  color: #34d399;
+  color: var(--status-emerald-text);
+  font-weight: 600;
 }
 
-.req-item.valid .req-icon {
+[data-theme="light"] .req-item.valid {
+  color: #08603f;
+}
+
+.req-icon {
+  flex: 0 0 1em;
+  text-align: center;
   font-weight: 800;
-  color: #34d399;
 }
 
 .auth-footer {
