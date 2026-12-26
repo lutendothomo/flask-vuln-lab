@@ -12,8 +12,10 @@ COPY app.py .
 COPY templates templates
 COPY static static
 
-# Run as a non-root user; the SQLite file lives in /app, so it must be writable.
-RUN useradd --create-home appuser && chown -R appuser /app
+# Only the persistent database directory needs write access.
+ENV DB_PATH=/data/vuln.db
+RUN useradd --create-home appuser && mkdir /data && chown appuser /data
+VOLUME ["/data"]
 USER appuser
 
 EXPOSE 8000

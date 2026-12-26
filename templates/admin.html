@@ -21,7 +21,7 @@
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="8.5" cy="7" r="4"></circle><line x1="20" y1="8" x2="20" y2="14"></line><line x1="23" y1="11" x2="17" y2="11"></line></svg>
         <span>Customer Portal</span>
       </a>
-      <a href="{{ url_for('export_bookings') }}" class="btn-secondary" title="Export master manifest to CSV">
+      <a href="{{ url_for('admin_export') }}" class="btn-secondary" title="Export all bookings">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
         <span>Export Master CSV</span>
       </a>
@@ -83,7 +83,7 @@
       </div>
 
       <div class="filter-select-wrap">
-        <select name="status" onchange="this.form.submit()">
+        <select name="status" data-submit-change>
           <option value="">All Delivery Statuses</option>
           {% for st in ["Pending Dispatch", "In Transit", "Delivered", "Delayed"] %}
             <option value="{{ st }}" {% if status_filter == st %}selected{% endif %}>{{ st }}</option>
@@ -92,7 +92,7 @@
       </div>
 
       <div class="filter-select-wrap">
-        <select name="payment" onchange="this.form.submit()">
+        <select name="payment" data-submit-change>
           <option value="">All Payments</option>
           {% for pt in ["Pending", "Paid", "Refunded"] %}
             <option value="{{ pt }}" {% if payment_filter == pt %}selected{% endif %}>{{ pt }}</option>
@@ -172,6 +172,10 @@
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
                 <div class="admin-select-field">
+                  <label>Verified payment (ZAR, required if paid)
+                    <input type="number" min="0.01" max="999999999.99" step="0.01" name="paid_amount"
+                           value="{{ '%.2f' % (booking.paid_cents / 100) if booking.paid_cents is not none else '' }}">
+                  </label>
                   <label>Payment</label>
                   <select name="payment_status">
                     {% for status in ["Pending", "Paid", "Refunded"] %}
@@ -192,13 +196,15 @@
                 <button type="submit" class="btn-primary-small">Update Status</button>
               </form>
 
-              <form method="post" action="{{ url_for('admin_delete_booking', booking_id=booking['id']) }}" data-confirm="Admin confirm: Delete shipment #TRK-{{ '%04d' % booking['id'] }}?" onsubmit="return confirm(this.getAttribute('data-confirm'))">
+              {% if booking.payment_status == 'Pending' and booking.delivery_status == 'Pending Dispatch' and booking.paid_cents is none %}
+              <form method="post" action="{{ url_for('admin_delete_booking', booking_id=booking['id']) }}" data-confirm="Admin confirm: Delete shipment #TRK-{{ '%04d' % booking['id'] }}?">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <button type="submit" class="btn-action-delete" title="Delete record as Admin">
                   <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
                   <span>Remove</span>
                 </button>
               </form>
+              {% endif %}
             </div>
           </div>
         {% endfor %}

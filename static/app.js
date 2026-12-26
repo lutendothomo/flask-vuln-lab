@@ -141,7 +141,7 @@ function validatePasswordStrength(pw) {
     }
   };
 
-  check('req-length', pw.length >= 5 && pw.length <= 64);
+  check('req-length', pw.length >= 15 && pw.length <= 64);
   check('req-upper', /[A-Z]/.test(pw));
   check('req-lower', /[a-z]/.test(pw));
   check('req-num', /\d/.test(pw));
@@ -159,3 +159,32 @@ function copyTrackingCode(code) {
     prompt('Copy tracking code:', code);
   });
 }
+
+// Keep scripts external so the browser can block inline JavaScript.
+document.querySelectorAll('[data-submit-change]').forEach(field => {
+  field.addEventListener('change', () => field.form.requestSubmit());
+});
+document.querySelectorAll('form[data-confirm]').forEach(form => {
+  form.addEventListener('submit', event => {
+    if (!window.confirm(form.dataset.confirm)) event.preventDefault();
+  });
+});
+document.querySelector('[data-strength]')?.addEventListener('input', event => {
+  validatePasswordStrength(event.target.value);
+});
+document.querySelectorAll('[data-password]').forEach(button => {
+  button.addEventListener('click', () => togglePasswordVisibility(button.dataset.password, button));
+});
+document.querySelectorAll('button[data-action]').forEach(button => {
+  button.addEventListener('click', () => {
+    switch (button.dataset.action) {
+      case 'theme': toggleTheme(); break;
+      case 'create': toggleCreateModal(); break;
+      case 'edit': handleEditClick(button); break;
+      case 'close': closeEditModal(); break;
+      case 'print': window.print(); break;
+      case 'copy': copyTrackingCode(button.dataset.code); break;
+      case 'dismiss': button.parentElement.remove(); break;
+    }
+  });
+});

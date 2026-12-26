@@ -61,14 +61,14 @@
                  name="password"
                  type="password"
                  placeholder="Choose a strong password"
-                 minlength="5"
+                 minlength="15"
                  maxlength="64"
-                 pattern="^(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9])(?=.*[^A-Za-z0-9\s])[^\s]{5,64}$"
-                 title="Password must be 5-64 characters and contain at least one uppercase letter, one lowercase letter, one number, and one special character. Spaces are not allowed."
+                 pattern="^(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9])(?=.*[^A-Za-z0-9\s])[^\s]{15,64}$"
+                 title="Password must be 15-64 characters and contain at least one uppercase letter, one lowercase letter, one number, and one special character. Spaces are not allowed."
                  autocomplete="new-password"
                  required
-                 oninput="validatePasswordStrength(this.value)">
-          <button type="button" class="btn-toggle-pw" onclick="togglePasswordVisibility('reg-password', this)" title="Show/hide password" aria-label="Toggle password visibility">
+                 data-strength>
+          <button type="button" class="btn-toggle-pw" data-password="reg-password" title="Show/hide password" aria-label="Toggle password visibility">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
           </button>
         </div>
@@ -78,7 +78,7 @@
       <div class="password-checklist-card">
         <div class="checklist-title">Password Security Requirements:</div>
         <ul class="checklist-items">
-          <li id="req-length" class="req-item"><span class="req-icon">&bull;</span> 5 to 64 characters</li>
+          <li id="req-length" class="req-item"><span class="req-icon">&bull;</span> 15 to 64 characters</li>
           <li id="req-upper" class="req-item"><span class="req-icon">&bull;</span> At least one uppercase letter (A-Z)</li>
           <li id="req-lower" class="req-item"><span class="req-icon">&bull;</span> At least one lowercase letter (a-z)</li>
           <li id="req-num" class="req-item"><span class="req-icon">&bull;</span> At least one number (0-9)</li>

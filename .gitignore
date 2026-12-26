@@ -3,3 +3,6 @@ __pycache__/
 *.pyc
 vuln.db
 .env
+.venv/
+.pytest_cache/
+*.db-*

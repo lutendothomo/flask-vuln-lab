@@ -1,4 +1,4 @@
- name: CI
+name: CI
 
 on:
   push:
@@ -25,7 +25,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
       - name: Run security regression tests
-        run: python -m pytest test_security.py -v
+        run: python -m pytest -v
 
   audit:
     runs-on: ubuntu-latest
@@ -52,7 +52,7 @@ jobs:
         run: docker build -t flask-vuln-lab:ci .
       - name: Smoke test (container starts, tables created, login page served)
         run: |
-          docker run -d --name app -e SECRET_KEY=ci-only-not-a-real-secret -e COOKIE_SECURE=0 -p 8000:8000 flask-vuln-lab:ci
+          docker run -d --name app -e SECRET_KEY=ci-only-not-a-real-secret-for-smoke-tests -e COOKIE_SECURE=0 -p 8000:8000 flask-vuln-lab:ci
           for i in $(seq 1 20); do
             curl -fsS http://127.0.0.1:8000/login -o /dev/null && exit 0
             sleep 1
@@ -60,6 +60,7 @@ jobs:
           docker logs app
           exit 1
       - name: Container must refuse to start without SECRET_KEY
+        timeout-minutes: 1
         run: |
           if docker run --rm flask-vuln-lab:ci; then
             echo "container started without SECRET_KEY"; exit 1

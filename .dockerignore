@@ -7,3 +7,8 @@ vuln.db
 test_security.py
 requirements-dev.txt
 README.md
+.venv/
+.pytest_cache/
+*.db-*
+.env
+.env.*

@@ -44,7 +44,7 @@
 
       <div class="header-actions">
         <!-- Dark / Light Theme Toggle -->
-        <button type="button" id="theme-toggle-btn" class="btn-theme-toggle" onclick="toggleTheme()" title="Switch Light/Dark Mode" aria-label="Toggle visual theme">
+        <button type="button" id="theme-toggle-btn" class="btn-theme-toggle" data-action="theme" title="Switch Light/Dark Mode" aria-label="Toggle visual theme">
           <span class="theme-icon-dark">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
           </span>
@@ -54,14 +54,17 @@
         </button>
 
         <!-- Currency Selector (Rand Default) -->
-        <div class="currency-dropdown-wrap">
+        <form class="currency-dropdown-wrap" method="post" action="{{ url_for('set_currency') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="page" value="{{ request.endpoint }}">
+          <input type="hidden" name="tracking" value="{{ request.args.get('id', '') }}">
           <label for="currency-select" class="sr-only">Currency</label>
-          <select id="currency-select" onchange="window.location.href='/set-currency/' + this.value" class="currency-nav-select" title="Change currency">
+          <select id="currency-select" name="currency" data-submit-change class="currency-nav-select" title="Change currency">
             {% for code, info in currencies.items() %}
               <option value="{{ code }}" {% if current_currency == code %}selected{% endif %}>{{ info.symbol }} {{ code }}</option>
             {% endfor %}
           </select>
-        </div>
+        </form>
 
         {% if session.get('username') %}
           {% if session.get('is_admin') %}
@@ -72,10 +75,13 @@
             <span class="user-avatar">{{ session['username'][0]|upper }}</span>
             <span class="username-text">{{ session['username'] }}</span>
           </div>
-          <a href="{{ url_for('logout') }}" class="btn-logout" title="Sign out">
+          <form method="post" action="{{ url_for('logout') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="btn-logout" title="Sign out">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg>
             <span>Log out</span>
-          </a>
+            </button>
+          </form>
         {% else %}
           <a href="{{ url_for('login') }}" class="btn-text">Sign in</a>
           <a href="{{ url_for('register') }}" class="btn-primary-small">Get Started</a>
@@ -101,7 +107,7 @@
                 {% endif %}
               </div>
               <div class="alert-message">{{ message }}</div>
-              <button type="button" class="alert-close" onclick="this.parentElement.remove()" aria-label="Close notification">&times;</button>
+              <button type="button" class="alert-close" data-action="dismiss" aria-label="Close notification">&times;</button>
             </div>
           {% endfor %}
         {% endif %}

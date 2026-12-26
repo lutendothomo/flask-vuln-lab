@@ -11,26 +11,10 @@
       <span>Next-Gen Enterprise Dispatch Platform</span>
     </div>
 
-    <h1 class="hero-title">Precision Freight Forwarding & <span class="gradient-text">Real-Time Telemetry</span></h1>
+    <h1 class="hero-title">Precision Freight Forwarding & <span class="gradient-text">Private Shipment Tracking</span></h1>
     <p class="hero-subtitle">
       Automate client cargo bookings, monitor shipments across worldwide transit hubs, and manage your fleet manifests through a secure, high-integrity logistics command center.
     </p>
-
-    <!-- Quick Tracking Search Widget -->
-    <div class="hero-tracking-card">
-      <form action="{{ url_for('track') }}" method="get" class="hero-tracking-form">
-        <div class="tracking-input-wrapper">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" class="search-icon"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
-          <input type="text" name="id" placeholder="Enter Tracking Reference (e.g. TRK-0001 or 1)..." required autocomplete="off">
-        </div>
-        <button type="submit" class="btn-primary">Track Shipment</button>
-      </form>
-      <div class="tracking-examples">
-        <span>Try searching:</span>
-        <a href="{{ url_for('track', id='1') }}">#TRK-0001</a>
-        <a href="{{ url_for('track', id='2') }}">#TRK-0002</a>
-      </div>
-    </div>
 
     <div class="hero-actions">
       <a href="{{ url_for('register') }}" class="btn-primary-large">
