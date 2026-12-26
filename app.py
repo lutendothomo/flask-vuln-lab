@@ -1,3 +1,7 @@
+import click
+from decimal import Decimal
+from datetime import timedelta
+from flask import abort
 import os
 import re
 import sqlite3
@@ -20,8 +24,10 @@ def validate_username(username):
 
 
 def validate_password(password):
-    if not (5 <= len(password) <= 64):
-        return "Password must be between 5 and 64 characters."
+    if not (15 <= len(password) <= 64):
+        return "Password must be between 15 and 64 characters."
+    if any(c.isspace() for c in password):
+        return "Spaces are not allowed."
     if not re.search(r'[a-z]', password):
         return "Password must include at least one lowercase letter."
     if not re.search(r'[A-Z]', password):
@@ -46,12 +52,12 @@ def load_secret_key():
     # start without a real key; local development opts out explicitly
     # with FLASK_DEBUG=1.
     secret = os.environ.get("SECRET_KEY")
-    if secret:
+    if secret and len(secret.strip()) >= 32:
         return secret
     if is_debug_mode():
         return "dev-only-insecure-key"
     raise RuntimeError(
-        "SECRET_KEY is not set. Set it to a long random value "
+        "SECRET_KEY must have at least 32 characters. Set it to a long random value "
         "(python -c \"import secrets; print(secrets.token_hex(32))\"), "
         "or set FLASK_DEBUG=1 for local development only."
     )
@@ -64,9 +70,11 @@ app.secret_key = load_secret_key()
 # HTTPS) and is switched off only in local debug mode, or explicitly with
 # COOKIE_SECURE=0 when testing over plain http://127.0.0.1.
 app.config.update(
+    MAX_CONTENT_LENGTH=64 * 1024,
+    PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
-    SESSION_COOKIE_SECURE=os.environ.get("COOKIE_SECURE", "0" if is_debug_mode() else "1") == "1",
+    SESSION_COOKIE_SECURE=os.environ.get("COOKIE_SECURE", "0" if is_debug_mode() else "1") != "0",
 )
 
 # FIX: CSRF protection enabled globally — forms must now include a valid
@@ -76,7 +84,7 @@ csrf = CSRFProtect(app)
 # FIX: rate limiting. /login has a strict per-route limit (below); every
 # other route falls back to a generous global default so no endpoint is
 # completely unthrottled.
-limiter = Limiter(key_func=get_remote_address, app=app, default_limits=["200 per hour"])
+limiter = Limiter(key_func=get_remote_address, app=app, storage_uri=os.getenv("RATELIMIT_STORAGE_URI", "memory://"), default_limits=["200 per hour"])
 
 
 # FIX: basic security headers on every response.
@@ -89,16 +97,18 @@ def set_security_headers(response):
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
         "font-src 'self' https://fonts.gstatic.com data:; "
         "img-src 'self' data:; "
-        "script-src 'self' 'unsafe-inline'; "
+        "script-src 'self'; "
         "base-uri 'none'; "
         "form-action 'self'; "
         "frame-ancestors 'none'"
     )
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    if request.endpoint != "static":
+        response.headers["Cache-Control"] = "private, no-store"
     return response
 
 
-DB_PATH = "vuln.db"
+DB_PATH = os.getenv("DB_PATH", "vuln.db")
 
 CURRENCIES = {
     "ZAR": {"symbol": "R", "rate": 1.0, "name": "South African Rand (ZAR)"},
@@ -135,7 +145,7 @@ def get_db():
 
 @app.teardown_appcontext
 def close_db(exception):
-    db = getattr(g, "_database", None)
+    db = g.pop("_database", None)
     if db is not None:
         db.close()
 
@@ -171,24 +181,62 @@ def init_db():
     cursor = db.cursor()
     cursor.execute("PRAGMA table_info(users)")
     u_cols = [col[1] for col in cursor.fetchall()]
+    if "auth_version" not in u_cols:
+        cursor.execute("ALTER TABLE users ADD COLUMN auth_version INTEGER NOT NULL DEFAULT 0")
+    if "created_at" not in u_cols:
+        cursor.execute("ALTER TABLE users ADD COLUMN created_at TIMESTAMP")
     if u_cols and "is_admin" not in u_cols:
         cursor.execute("ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0")
 
     cursor.execute("PRAGMA table_info(bookings)")
     b_cols = [col[1] for col in cursor.fetchall()]
     if b_cols and "created_at" not in b_cols:
-        cursor.execute("ALTER TABLE bookings ADD COLUMN created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP")
+        cursor.execute("ALTER TABLE bookings ADD COLUMN created_at TIMESTAMP")
     if b_cols and "amount" not in b_cols:
         cursor.execute("ALTER TABLE bookings ADD COLUMN amount REAL DEFAULT 1850.00")
 
-    # Seed admin account if it doesn't exist
-    admin_row = db.execute("SELECT id FROM users WHERE username = 'admin'").fetchone()
-    if not admin_row:
-        admin_pass = generate_password_hash("Str0ng!AdminPass1")
-        db.execute("INSERT OR IGNORE INTO users (username, password, is_admin) VALUES ('admin', ?, 1)", (admin_pass,))
-
+    if "paid_cents" not in b_cols:
+        cursor.execute("ALTER TABLE bookings ADD COLUMN paid_cents INTEGER")
     db.commit()
     db.close()
+
+
+@app.cli.command("provision-admin")
+@click.argument("username")
+@click.password_option()
+def provision_admin(username, password):
+    """Create an administrator or rotate an existing administrator password."""
+    error = validate_username(username) or validate_password(password)
+    if error:
+        raise click.ClickException(error)
+    init_db()
+    db = get_db()
+    result = db.execute("""
+        INSERT INTO users (username, password, is_admin, auth_version)
+        VALUES (?, ?, 1, 1)
+        ON CONFLICT(username) DO UPDATE SET password = excluded.password,
+            auth_version = users.auth_version + 1
+        WHERE users.is_admin = 1
+    """, (username, generate_password_hash(password)))
+    if not result.rowcount:
+        raise click.ClickException("Username belongs to a customer.")
+    db.commit()
+    click.echo("Administrator provisioned. Previous sessions invalidated.")
+
+
+@app.before_request
+def verify_session():
+    if "user_id" not in session or request.endpoint == "static":
+        return
+    user = get_db().execute(
+        "SELECT username, is_admin, auth_version FROM users WHERE id = ?",
+        (session["user_id"],),
+    ).fetchone()
+    if (not user or user["auth_version"] != session.get("auth_version")
+            or bool(user["is_admin"]) != session.get("is_admin")
+            or user["username"] != session.get("username")
+            or (user["is_admin"] and not user["auth_version"])):
+        session.clear()
 
 
 @app.route("/")
@@ -200,21 +248,23 @@ def home():
     return redirect(url_for("bookings"))
 
 
-@app.route("/set-currency/<curr_code>", methods=["POST", "GET"])
-def set_currency(curr_code):
-    curr_code = curr_code.upper()
+@app.post("/set-currency")
+def set_currency():
+    curr_code = request.form.get("currency", "").upper()
     if curr_code in CURRENCIES:
         session["currency"] = curr_code
         flash(f"Display currency set to {CURRENCIES[curr_code]['name']}.", "info")
-    next_url = request.referrer or url_for("bookings")
-    return redirect(next_url)
+    target = request.form.get("page")
+    return redirect(url_for(target if target in {
+        "home", "bookings", "admin_dashboard", "login", "register", "track"
+    } else "home", id=request.form.get("tracking") or None))
 
 
 
 
 
 @app.route("/register", methods=["GET", "POST"])
-@limiter.limit("10 per hour")  # FIX: stops mass account creation
+@limiter.limit("10 per hour", methods=["POST"])  # FIX: stops mass account creation
 def register():
     if "user_id" in session:
         return redirect(url_for("bookings"))
@@ -240,7 +290,7 @@ def register():
 
 
 @app.route("/login", methods=["GET", "POST"])
-@limiter.limit("5 per minute")  # FIX: throttles repeated login attempts
+@limiter.limit("5 per minute", methods=["POST"])  # FIX: throttles repeated login attempts
 def login():
     if "user_id" in session:
         return redirect(url_for("bookings"))
@@ -252,10 +302,18 @@ def login():
             "SELECT * FROM users WHERE username = ?", (username,)
         ).fetchone()
         # FIX: verify against the hash instead of comparing plaintext
+        # Legacy administrators must be provisioned locally before login.
+        if user and user["is_admin"] and not user["auth_version"]:
+            user = None
         if user and check_password_hash(user["password"], password):
+            currency = session.get("currency", "ZAR")
+            session.clear()
+            session.permanent = True
+            session["currency"] = currency
+            session["auth_version"] = user["auth_version"]
             session["user_id"] = user["id"]
             session["username"] = user["username"]
-            session["is_admin"] = bool(user["is_admin"]) if "is_admin" in user.keys() else (user["username"] == "admin")
+            session["is_admin"] = bool(user["is_admin"])
             flash(f"Welcome back, {user['username']}!", "success")
             if session.get("is_admin"):
                 return redirect(url_for("admin_dashboard"))
@@ -264,7 +322,7 @@ def login():
     return render_template("login.html")
 
 
-@app.route("/logout")
+@app.post("/logout")
 def logout():
     session.clear()
     flash("You have been signed out.", "info")
@@ -273,6 +331,12 @@ def logout():
 
 PAYMENT_STATUSES = ["Pending", "Paid", "Refunded"]
 DELIVERY_STATUSES = ["Pending Dispatch", "In Transit", "Delivered", "Delayed"]
+
+
+def parse_cents(value):
+    if not re.fullmatch(r"[0-9]{1,9}(?:[.][0-9]{1,2})?", value):
+        return None
+    return int(Decimal(value) * 100) or None
 
 
 def validate_booking_fields(client_name, pickup_location, delivery_location, notes):
@@ -299,11 +363,10 @@ def bookings():
         pickup_location = request.form.get("pickup_location", "").strip()
         delivery_location = request.form.get("delivery_location", "").strip()
         notes = request.form.get("notes", "").strip()
-        amount_raw = request.form.get("amount", "1850.00").replace(",", "").strip()
-        try:
-            amount = float(amount_raw) if amount_raw else 1850.00
-        except ValueError:
-            amount = 1850.00
+        cents = parse_cents(request.form.get("amount", "1850.00").strip())
+        if cents is None:
+            return "Enter a positive ZAR amount with up to nine digits and two decimals.", 400
+        amount = cents / 100
 
         error = validate_booking_fields(client_name, pickup_location, delivery_location, notes)
         if not error:
@@ -344,14 +407,14 @@ def bookings():
 
     # Calculate statistics for the customer dashboard
     stats_rows = db.execute(
-        "SELECT payment_status, delivery_status, amount FROM bookings WHERE user_id = ?",
+        "SELECT payment_status, delivery_status, paid_cents FROM bookings WHERE user_id = ?",
         (session["user_id"],)
     ).fetchall()
     total_count = len(stats_rows)
     in_transit_count = sum(1 for r in stats_rows if r["delivery_status"] == "In Transit")
     delivered_count = sum(1 for r in stats_rows if r["delivery_status"] == "Delivered")
     pending_payment_count = sum(1 for r in stats_rows if r["payment_status"] == "Pending")
-    total_spent = sum(r["amount"] or 0 for r in stats_rows if r["payment_status"] == "Paid")
+    total_spent = sum(r["paid_cents"] or 0 for r in stats_rows if r["payment_status"] == "Paid") / 100
 
     stats = {
         "total": total_count,
@@ -410,7 +473,7 @@ def admin_dashboard():
     all_bookings = db.execute(query, tuple(params)).fetchall()
 
     # Global KPI metrics
-    rev_row = db.execute("SELECT SUM(amount) FROM bookings WHERE payment_status = 'Paid'").fetchone()
+    rev_row = db.execute("SELECT SUM(paid_cents) / 100.0 FROM bookings WHERE payment_status = 'Paid'").fetchone()
     total_rev = rev_row[0] if rev_row and rev_row[0] else 0.0
 
     users_count = db.execute("SELECT COUNT(*) FROM users").fetchone()[0] or 0
@@ -430,7 +493,7 @@ def admin_dashboard():
     clients_rows = db.execute("""
         SELECT u.id, u.username, u.is_admin, u.created_at,
                COUNT(b.id) as total_shipments,
-               COALESCE(SUM(CASE WHEN b.payment_status = 'Paid' THEN b.amount ELSE 0 END), 0) as paid_revenue,
+               COALESCE(SUM(CASE WHEN b.payment_status = 'Paid' THEN b.paid_cents ELSE 0 END), 0) / 100.0 as paid_revenue,
                COALESCE(SUM(b.amount), 0) as total_freight_booked,
                MAX(b.created_at) as last_booking_at
         FROM users u
@@ -461,10 +524,18 @@ def admin_update_status(booking_id):
         flash("Invalid status selection.", "error")
         return redirect(url_for("admin_dashboard"))
     db = get_db()
-    db.execute(
-        "UPDATE bookings SET payment_status = ?, delivery_status = ? WHERE id = ?",
-        (payment_status, delivery_status, booking_id),
-    )
+    paid = parse_cents(request.form.get("paid_amount", "").strip())
+    if payment_status == "Paid" and not paid:
+        return "Enter the verified payment amount in ZAR.", 400
+    cursor = db.execute("""
+        UPDATE bookings SET payment_status = ?, delivery_status = ?,
+            paid_cents = CASE WHEN ? = 'Paid' THEN ? ELSE paid_cents END
+        WHERE id = ? AND (paid_cents IS NULL OR payment_status = ?
+            OR (payment_status = 'Paid' AND ? = 'Refunded'))
+    """, (payment_status, delivery_status, payment_status, paid, booking_id,
+          payment_status, payment_status))
+    if not cursor.rowcount:
+        abort(409)
     db.commit()
     flash(f"Admin override: Booking #{booking_id} status updated successfully.", "success")
     return redirect(url_for("admin_dashboard"))
@@ -475,32 +546,15 @@ def admin_delete_booking(booking_id):
     if "user_id" not in session or not session.get("is_admin"):
         return redirect(url_for("login"))
     db = get_db()
-    db.execute("DELETE FROM bookings WHERE id = ?", (booking_id,))
+    cursor = db.execute("""
+        DELETE FROM bookings WHERE id = ? AND payment_status = 'Pending'
+        AND delivery_status = 'Pending Dispatch' AND paid_cents IS NULL
+    """, (booking_id,))
+    if not cursor.rowcount:
+        abort(409)
     db.commit()
     flash(f"Admin deleted shipment #{booking_id} permanently.", "success")
     return redirect(url_for("admin_dashboard"))
-
-
-@app.route("/bookings/<int:booking_id>/status", methods=["POST"])
-def update_status(booking_id):
-    if "user_id" not in session:
-        return redirect(url_for("login"))
-    payment_status = request.form.get("payment_status", "")
-    delivery_status = request.form.get("delivery_status", "")
-    if payment_status not in PAYMENT_STATUSES or delivery_status not in DELIVERY_STATUSES:
-        flash("Invalid status selection.", "error")
-        return redirect(url_for("bookings"))
-    db = get_db()
-    # Ownership check (user_id = ?) stays even here — a user can only
-    # update their own bookings, never someone else's by guessing an id.
-    cursor = db.execute(
-        "UPDATE bookings SET payment_status = ?, delivery_status = ? WHERE id = ? AND user_id = ?",
-        (payment_status, delivery_status, booking_id, session["user_id"]),
-    )
-    db.commit()
-    if cursor.rowcount > 0:
-        flash(f"Booking #{booking_id} status updated successfully.", "success")
-    return redirect(url_for("bookings"))
 
 
 @app.route("/bookings/<int:booking_id>/edit", methods=["POST"])
@@ -521,7 +575,7 @@ def edit_booking(booking_id):
     cursor = db.execute(
         """UPDATE bookings
            SET client_name = ?, pickup_location = ?, delivery_location = ?, notes = ?
-           WHERE id = ? AND user_id = ?""",
+           WHERE id = ? AND user_id = ? AND payment_status = 'Pending' AND delivery_status = 'Pending Dispatch' AND paid_cents IS NULL""",
         (client_name, pickup_location, delivery_location, notes, booking_id, session["user_id"]),
     )
     db.commit()
@@ -538,7 +592,7 @@ def delete_booking(booking_id):
         return redirect(url_for("login"))
     db = get_db()
     cursor = db.execute(
-        "DELETE FROM bookings WHERE id = ? AND user_id = ?",
+        "DELETE FROM bookings WHERE id = ? AND user_id = ? AND payment_status = 'Pending' AND delivery_status = 'Pending Dispatch' AND paid_cents IS NULL",
         (booking_id, session["user_id"]),
     )
     db.commit()
@@ -549,23 +603,36 @@ def delete_booking(booking_id):
     return redirect(url_for("bookings"))
 
 
-@app.route("/bookings/export")
+def csv_text(value):
+    value = value or ""
+    return "'" + value if value.lstrip().startswith(("=", "+", "-", "@")) or value.startswith(("\t", "\r", "\n")) else value
+
+
+@app.get("/admin/export")
+def admin_export():
+    if not session.get("is_admin"):
+        abort(403)
+    return manifest_csv(get_db().execute("SELECT * FROM bookings ORDER BY id DESC"))
+
+
+@app.get("/bookings/export")
 def export_bookings():
     if "user_id" not in session:
         return redirect(url_for("login"))
-    db = get_db()
-    rows = db.execute(
-        """SELECT id, client_name, pickup_location, delivery_location, payment_status, delivery_status, notes, amount, created_at
-           FROM bookings WHERE user_id = ? ORDER BY id DESC""",
+    return manifest_csv(get_db().execute(
+        "SELECT * FROM bookings WHERE user_id = ? ORDER BY id DESC",
         (session["user_id"],),
-    ).fetchall()
+    ))
+
+
+def manifest_csv(rows):
 
     output = io.StringIO()
     writer = csv.writer(output)
-    writer.writerow(["Booking Reference", "Client Name", "Pickup Location", "Delivery Location", "Payment Status", "Delivery Status", "Amount (ZAR)", "Notes", "Created At"])
+    writer.writerow(["Booking Reference", "Client Name", "Pickup Location", "Delivery Location", "Payment Status", "Delivery Status", "Declared value (ZAR)", "Notes", "Created At"])
     for r in rows:
         created = r["created_at"] if "created_at" in r.keys() else ""
-        writer.writerow([f"TRK-{r['id']:04d}", r["client_name"], r["pickup_location"], r["delivery_location"], r["payment_status"], r["delivery_status"], r["amount"] or 1850.0, r["notes"] or "", created or ""])
+        writer.writerow([f"TRK-{r['id']:04d}", csv_text(r["client_name"]), csv_text(r["pickup_location"]), csv_text(r["delivery_location"]), r["payment_status"], r["delivery_status"], r["amount"], csv_text(r["notes"]), created or ""])
 
     return Response(
         output.getvalue(),
@@ -576,18 +643,20 @@ def export_bookings():
 
 @app.route("/track")
 def track():
+    if "user_id" not in session:
+        return redirect(url_for("login"))
     raw_query = request.args.get("id", "").strip()
     booking = None
     searched = bool(raw_query)
 
     clean_id = raw_query.upper().replace("TRK-", "").replace("#", "").strip()
 
-    if clean_id.isdigit():
+    if re.fullmatch(r"[0-9]{1,18}", clean_id):
         db = get_db()
         booking = db.execute(
             """SELECT id, client_name, pickup_location, delivery_location, payment_status, delivery_status, notes, amount, created_at
-               FROM bookings WHERE id = ?""",
-            (int(clean_id),),
+               FROM bookings WHERE id = ? AND (user_id = ? OR ? = 1)""",
+            (int(clean_id), session["user_id"], session["is_admin"]),
         ).fetchone()
 
     return render_template("track.html", booking=booking, searched=searched, query=raw_query)

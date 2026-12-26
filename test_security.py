@@ -16,7 +16,8 @@ import pytest
 
 # app.py refuses to start without SECRET_KEY, so give the test run one
 # before importing it.
-os.environ.setdefault("SECRET_KEY", "test-only-secret-key")
+os.environ["SECRET_KEY"] = "test-only-secret-key-for-pytest-1234"
+os.environ["RATELIMIT_STORAGE_URI"] = "memory://"
 
 import app as app_module
 
@@ -39,11 +40,10 @@ def client(tmp_path, monkeypatch):
 
     app_module.init_db()
 
-    with app_module.app.test_client() as client:
-        yield client
+    yield app_module.app.test_client()
 
 
-def register(client, username="alice", password="Str0ng!Pass"):
+def register(client, username="alice", password="Str0ng!Passphrase"):
     return client.post(
         "/register",
         data={"username": username, "password": password},
@@ -51,7 +51,7 @@ def register(client, username="alice", password="Str0ng!Pass"):
     )
 
 
-def login(client, username="alice", password="Str0ng!Pass"):
+def login(client, username="alice", password="Str0ng!Passphrase"):
     return client.post(
         "/login",
         data={"username": username, "password": password},
@@ -67,7 +67,7 @@ def login(client, username="alice", password="Str0ng!Pass"):
     "alice' --",       # log in as a known user without the password
 ])
 def test_sql_injection_login_is_blocked(client, payload):
-    register(client, "alice", "Str0ng!Pass")
+    register(client, "alice", "Str0ng!Passphrase")
 
     resp = client.post(
         "/login",
@@ -83,16 +83,16 @@ def test_sql_injection_login_is_blocked(client, payload):
 def test_valid_login_reaches_bookings_page(client):
     # Positive control: proves the marker used above really appears on a
     # successful login, so the "not in" assertion can fail when it should.
-    register(client, "alice", "Str0ng!Pass")
-    resp = login(client, "alice", "Str0ng!Pass")
+    register(client, "alice", "Str0ng!Passphrase")
+    resp = login(client, "alice", "Str0ng!Passphrase")
     assert b"Create booking" in resp.data
 
 
 # --- Vuln 2: SQL injection (search) -----------------------------------------
 
 def test_sql_injection_search_does_not_leak_other_users_bookings(client):
-    register(client, "alice", "Str0ng!Pass")
-    login(client, "alice", "Str0ng!Pass")
+    register(client, "alice", "Str0ng!Passphrase")
+    login(client, "alice", "Str0ng!Passphrase")
     client.post(
         "/bookings",
         data={
@@ -102,10 +102,10 @@ def test_sql_injection_search_does_not_leak_other_users_bookings(client):
             "notes": "",
         },
     )
-    client.get("/logout")
+    client.post("/logout")
 
-    register(client, "bob", "Str0ng!Pass2")
-    login(client, "bob", "Str0ng!Pass2")
+    register(client, "bob", "Str0ng!Passphrase2")
+    login(client, "bob", "Str0ng!Passphrase2")
 
     resp = client.get("/bookings?q=' OR '1'='1")
     # Bob's search should never surface Alice's booking
@@ -115,8 +115,8 @@ def test_sql_injection_search_does_not_leak_other_users_bookings(client):
 # --- Vuln 3: Stored XSS -----------------------------------------------------
 
 def test_xss_payload_in_notes_is_escaped(client):
-    register(client, "alice", "Str0ng!Pass")
-    login(client, "alice", "Str0ng!Pass")
+    register(client, "alice", "Str0ng!Passphrase")
+    login(client, "alice", "Str0ng!Passphrase")
 
     payload = "<script>document.title = 'hacked'</script>"
     resp = client.post(
@@ -154,14 +154,14 @@ def test_post_without_csrf_token_is_rejected(client):
 # --- Vuln 5: Plaintext password storage -------------------------------------
 
 def test_password_is_hashed_not_plaintext(client):
-    register(client, "alice", "Str0ng!Pass")
+    register(client, "alice", "Str0ng!Passphrase")
 
     db = sqlite3.connect(app_module.DB_PATH)
     row = db.execute("SELECT password FROM users WHERE username = ?", ("alice",)).fetchone()
     db.close()
 
     stored_password = row[0]
-    assert stored_password != "Str0ng!Pass"
+    assert stored_password != "Str0ng!Passphrase"
     assert stored_password.startswith(("pbkdf2:", "scrypt:"))  # werkzeug hash prefixes
 
 # --- Vuln 7 (extended): rate limits beyond /login ---------------------------
@@ -171,7 +171,7 @@ def test_register_is_rate_limited(client):
     for i in range(12):
         resp = client.post(
             "/register",
-            data={"username": f"user{i}", "password": "Str0ng!Pass"},
+            data={"username": f"user{i}", "password": "Str0ng!Passphrase"},
         )
         statuses.append(resp.status_code)
 
@@ -180,8 +180,8 @@ def test_register_is_rate_limited(client):
 
 
 def test_other_routes_have_a_default_rate_limit(client):
-    register(client, "alice", "Str0ng!Pass")
-    login(client, "alice", "Str0ng!Pass")
+    register(client, "alice", "Str0ng!Passphrase")
+    login(client, "alice", "Str0ng!Passphrase")
 
     statuses = [client.get("/bookings").status_code for _ in range(205)]
 
@@ -234,8 +234,8 @@ def test_session_cookie_is_secure_by_default():
 # --- Hardening: session cookie flags and security headers --------------------
 
 def test_session_cookie_has_httponly_and_samesite(client):
-    register(client, "alice", "Str0ng!Pass")
-    resp = client.post("/login", data={"username": "alice", "password": "Str0ng!Pass"})
+    register(client, "alice", "Str0ng!Passphrase")
+    resp = client.post("/login", data={"username": "alice", "password": "Str0ng!Passphrase"})
     cookies = [c for c in resp.headers.getlist("Set-Cookie") if c.startswith("session=")]
     assert cookies, "expected a session cookie after login"
     assert "HttpOnly" in cookies[0]
@@ -255,20 +255,108 @@ def test_security_headers_are_present(client):
 # --- Ownership check: a user cannot change another user's booking -----------
 
 def test_user_cannot_update_another_users_booking(client):
-    register(client, "alice", "Str0ng!Pass")
-    login(client, "alice", "Str0ng!Pass")
+    register(client, "alice", "Str0ng!Passphrase")
+    login(client, "alice", "Str0ng!Passphrase")
     client.post("/bookings", data={
         "client_name": "Alice Client", "pickup_location": "A",
         "delivery_location": "B", "notes": "",
     })
-    client.get("/logout")
+    client.post("/logout")
 
-    register(client, "bob", "Str0ng!Pass2")
-    login(client, "bob", "Str0ng!Pass2")
-    client.post("/bookings/1/status",
-                data={"payment_status": "Paid", "delivery_status": "Delivered"})
-
+    register(client, "bob", "Str0ng!Passphrase2")
+    login(client, "bob", "Str0ng!Passphrase2")
+    response = client.post("/admin/bookings/1/status",
+                           data={"payment_status": "Paid", "delivery_status": "Delivered",
+                                 "paid_amount": "12.50"})
+    assert response.status_code == 302
     db = sqlite3.connect(app_module.DB_PATH)
     row = db.execute("SELECT payment_status, delivery_status FROM bookings WHERE id = 1").fetchone()
     db.close()
     assert row == ("Pending", "Pending Dispatch")  # unchanged by bob
+
+
+BOOKING = dict(client_name="Private Customer", pickup_location="Hub A",
+               delivery_location="Hub B", notes="=private", amount="2500.05")
+
+
+def test_private_tracking_and_exports(client):
+    assert client.get("/track?id=1").status_code == 302
+    register(client)
+    login(client)
+    assert client.post("/bookings", data=BOOKING).status_code == 302
+    assert b"Private Customer" in client.get("/track?id=TRK-0001").data
+    assert b"'=private" in client.get("/bookings/export").data
+    assert client.post("/bookings/1/status").status_code == 404
+    assert client.get("/admin/export").status_code == 403
+    client.post("/logout")
+    register(client, "bob")
+    login(client, "bob")
+    for url in ("/track?id=1", "/bookings/export", "/admin"):
+        assert b"Private Customer" not in client.get(url, follow_redirects=True).data
+    client.post("/bookings/1/delete")
+    client.post("/bookings/1/edit", data=dict(BOOKING, client_name="Changed"))
+    with sqlite3.connect(app_module.DB_PATH) as db:
+        assert db.execute("SELECT client_name FROM bookings").fetchone() == ("Private Customer",)
+
+
+def test_admin_provisioning_payment_and_session_revocation(client):
+    runner = app_module.app.test_cli_runner()
+    with sqlite3.connect(app_module.DB_PATH) as db:
+        assert db.execute("SELECT count(*) FROM users").fetchone() == (0,)
+    register(client)
+    login(client)
+    client.post("/bookings", data=BOOKING)
+    client.post("/logout")
+    password = "Unique!Admin12345"
+    def provision(name):
+        return runner.invoke(args=["provision-admin", name], input=password + "\n" + password + "\n")
+    assert provision("alice").exit_code != 0
+    result = provision("operator")
+    assert result.exit_code == 0, result.output
+    assert b"Private Customer" in login(client, "operator", password).data
+    assert b"Private Customer" in client.get("/admin/export").data
+    changes = dict(payment_status="Paid", delivery_status="Delivered")
+    url = "/admin/bookings/1/status"
+    assert client.post(url, data=changes).status_code == 400
+    assert client.post(url, data=dict(changes, paid_amount="21.50")).status_code == 302
+    assert b"R 21.50" in client.get("/admin").data
+    assert client.post("/admin/bookings/1/delete").status_code == 409
+    assert provision("operator").exit_code == 0
+    assert client.get("/admin").status_code == 302
+    login(client)
+    client.post("/bookings/1/delete")
+    assert b"Private Customer" in client.get("/bookings").data
+
+
+def test_invalid_money_and_password_policy(client):
+    assert app_module.validate_password("Short!1")
+    assert app_module.validate_password("Invalid Pass123!")
+    register(client)
+    login(client)
+    for amount in ("", "0", "-1", "NaN", "inf", "1.999", "1000000000"):
+        assert client.post("/bookings", data=dict(BOOKING, amount=amount)).status_code == 400
+
+
+def test_protected_session_changes(client):
+    app_module.app.config["WTF_CSRF_ENABLED"] = True
+    assert client.get("/logout").status_code == 405
+    assert client.get("/set-currency/USD").status_code == 404
+    for path in ("/logout", "/set-currency"):
+        assert client.post(path).status_code == 400
+    import re
+    page = client.get("/login")
+    assert "script-src 'self';" in page.headers["Content-Security-Policy"]
+    token = re.search(rb'name="csrf_token" value="([^"]+)"', page.data)[1].decode()
+    response = client.post("/set-currency", data=dict(currency="EUR", csrf_token=token,
+                           page="https://example.org/"), headers={"Referer": "https://example.org/"})
+    assert response.location == "/"
+    with client.session_transaction() as state:
+        assert state["currency"] == "EUR"
+
+
+def test_legacy_admin_requires_rotation(client):
+    with sqlite3.connect(app_module.DB_PATH) as db:
+        db.execute("INSERT INTO users (username,password,is_admin) VALUES (?, ?, 1)",
+                   ("oldadmin", app_module.generate_password_hash("Legacy!Password1")))
+    assert b"Invalid credentials" in login(client, "oldadmin", "Legacy!Password1").data
+    assert client.get("/admin").status_code == 302
