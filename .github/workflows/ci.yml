@@ -41,8 +41,9 @@ jobs:
           pip-audit -r requirements-dev.txt
       - name: Static analysis (bandit)
         run: |
-          pip install bandit
-          bandit -r . -x ./test_security.py,./venv -ll
+          pip install bandit==1.9.4
+          # A clean result only counts if Bandit actually scanned app.py.
+          bandit -r . -x ./test_security.py,./venv,./.venv -ll -f json | python .github/check_bandit.py
 
   image:
     runs-on: ubuntu-latest

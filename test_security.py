@@ -112,6 +112,16 @@ def test_sql_injection_search_does_not_leak_other_users_bookings(client):
     assert b"Alice Client" not in resp.data
 
 
+def test_booking_search_escapes_reflected_text(client):
+    register(client, "alice", "Str0ng!Passphrase")
+    login(client, "alice", "Str0ng!Passphrase")
+    query = 'A "quoted" <tag>'
+    response = client.get("/bookings", query_string={"q": query})
+    assert response.status_code == 200
+    assert query.encode() not in response.data
+    assert b'value="A &#34;quoted&#34; &lt;tag&gt;"' in response.data
+
+
 # --- Vuln 3: Stored XSS -----------------------------------------------------
 
 def test_xss_payload_in_notes_is_escaped(client):
